@@ -1,0 +1,61 @@
+name: Build and Deploy DOOM WASM
+
+on:
+  push:
+    branches: ["main"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: latest
+
+      - name: Fetch doomgeneric and Freedoom
+        run: |
+          GH="github.com"
+          git clone --depth 1 "https://${GH}/ozkl/doomgeneric.git" upstream
+          mkdir -p wad dist
+          curl -fL -o freedoom.zip "https://${GH}/freedoom/freedoom/releases/download/v0.13.0/freedoom-0.13.0.zip"
+          unzip -j freedoom.zip "*/freedoom1.wad" -d wad
+
+      - name: Compile WASM (single-thread)
+        run: |
+          SRCS=$(find upstream/doomgeneric -maxdepth 1 -name '*.c' \
+            ! -name 'doomgeneric_*.c' \
+            ! -name 'i_sdl*.c' \
+            ! -name 'i_allegro*.c')
+          emcc $SRCS doomgeneric_wasm.c \
+            -Iupstream/doomgeneric \
+            -O2 \
+            -s USE_SDL=0 \
+            -s ALLOW_MEMORY_GROWTH=1 \
+            -s INITIAL_MEMORY=67108864 \
+            --preload-file wad/freedoom1.wad@/freedoom1.wad \
+            -o dist/index.html
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
