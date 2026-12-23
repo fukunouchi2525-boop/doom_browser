@@ -4,7 +4,6 @@
 #include <emscripten.h>
 #include <emscripten/html5.h>
 #include <stdint.h>
-#include <string.h>
 
 #define KEY_QUEUE_SIZE 64
 
@@ -18,37 +17,14 @@ static int key_head = 0;
 static int key_tail = 0;
 static uint32_t rgba_buf[DOOMGENERIC_RESX * DOOMGENERIC_RESY];
 
-static void push_key(int pressed, unsigned char key) {
+EMSCRIPTEN_KEEPALIVE
+void wasm_push_key(int pressed, int key) {
     int next = (key_head + 1) % KEY_QUEUE_SIZE;
     if (next != key_tail) {
-        key_queue[key_head].pressed = pressed;
-        key_queue[key_head].key = key;
+        key_queue[key_head].pressed = pressed ? 1 : 0;
+        key_queue[key_head].key = (unsigned char)key;
         key_head = next;
     }
-}
-
-static unsigned char map_dom_key(const char *code) {
-    if (strcmp(code, "ArrowUp") == 0 || strcmp(code, "KeyW") == 0) return KEY_UPARROW;
-    if (strcmp(code, "ArrowDown") == 0 || strcmp(code, "KeyS") == 0) return KEY_DOWNARROW;
-    if (strcmp(code, "ArrowLeft") == 0 || strcmp(code, "KeyA") == 0) return KEY_LEFTARROW;
-    if (strcmp(code, "ArrowRight") == 0 || strcmp(code, "KeyD") == 0) return KEY_RIGHTARROW;
-    if (strcmp(code, "ControlLeft") == 0 || strcmp(code, "KeyJ") == 0) return KEY_FIRE;
-    if (strcmp(code, "Space") == 0 || strcmp(code, "KeyE") == 0) return KEY_USE;
-    if (strcmp(code, "ShiftLeft") == 0 || strcmp(code, "ShiftRight") == 0) return KEY_RSHIFT;
-    if (strcmp(code, "Enter") == 0) return KEY_ENTER;
-    if (strcmp(code, "Escape") == 0) return KEY_ESCAPE;
-    if (strcmp(code, "Tab") == 0) return KEY_TAB;
-    if (strcmp(code, "KeyY") == 0) return 'y';
-    if (strcmp(code, "KeyN") == 0) return 'n';
-    return 0;
-}
-
-static EM_BOOL on_key(int event_type, const EmscriptenKeyboardEvent *e, void *user_data) {
-    (void)user_data;
-    unsigned char k = map_dom_key(e->code);
-    if (k == 0) return EM_FALSE;
-    push_key(event_type == EMSCRIPTEN_EVENT_KEYDOWN ? 1 : 0, k);
-    return EM_TRUE;
 }
 
 void DG_Init(void) {
@@ -56,13 +32,45 @@ void DG_Init(void) {
         const c = Module.canvas;
         c.width = $0;
         c.height = $1;
+        c.tabIndex = 0;
         c.style.imageRendering = "pixelated";
+        c.style.outline = "none";
+        c.focus();
+        c.addEventListener("pointerdown", () => c.focus());
+
         Module._ctx = c.getContext("2d");
         Module._img = Module._ctx.createImageData($0, $1);
-    }, DOOMGENERIC_RESX, DOOMGENERIC_RESY);
 
-    emscripten_set_keydown_callback(EMSCRIPTEN_EVENT_TARGET_WINDOW, NULL, EM_TRUE, on_key);
-    emscripten_set_keyup_callback(EMSCRIPTEN_EVENT_TARGET_WINDOW, NULL, EM_TRUE, on_key);
+        const map = {
+            ArrowUp: $2, KeyW: $2,
+            ArrowDown: $3, KeyS: $3,
+            ArrowLeft: $4, KeyA: $4,
+            ArrowRight: $5, KeyD: $5,
+            ControlLeft: $6, KeyJ: $6,
+            Space: $7, KeyE: $7,
+            ShiftLeft: $8, ShiftRight: $8,
+            Enter: $9,
+            Escape: $10,
+            Tab: $11,
+            KeyY: 121,
+            KeyN: 110,
+            Digit1: 49, Digit2: 50, Digit3: 51,
+            Digit4: 52, Digit5: 53, Digit6: 54, Digit7: 55
+        };
+
+        const handle = (pressed) => (e) => {
+            const k = map[e.code];
+            if (!k) return;
+            e.preventDefault();
+            if (pressed && e.repeat) return;
+            _wasm_push_key(pressed, k);
+        };
+
+        window.addEventListener("keydown", handle(1), { passive: false });
+        window.addEventListener("keyup", handle(0), { passive: false });
+    }, DOOMGENERIC_RESX, DOOMGENERIC_RESY,
+       KEY_UPARROW, KEY_DOWNARROW, KEY_LEFTARROW, KEY_RIGHTARROW,
+       KEY_FIRE, KEY_USE, KEY_RSHIFT, KEY_ENTER, KEY_ESCAPE, KEY_TAB);
 }
 
 void DG_DrawFrame(void) {
